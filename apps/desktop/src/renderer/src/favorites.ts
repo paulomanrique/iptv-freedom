@@ -22,6 +22,7 @@ export interface FavoriteGroup {
 }
 
 const keyFor = (accountId: string | null): string => `iptvfreedom.favorites.${accountId || "none"}`;
+export const FAVORITES_CHANGED = "iptvfreedom:favorites-changed";
 const sameItem = (
   a: { kind: Kind; id: string | number },
   b: { kind: Kind; id: string | number },
@@ -38,6 +39,7 @@ export function loadFavorites(accountId: string | null): FavoriteItem[] {
 
 export function saveFavorites(accountId: string | null, favs: FavoriteItem[]): void {
   localStorage.setItem(keyFor(accountId), JSON.stringify(favs));
+  window.dispatchEvent(new Event(FAVORITES_CHANGED));
 }
 
 export function isFavorite(favs: FavoriteItem[], kind: Kind, id: string | number): boolean {

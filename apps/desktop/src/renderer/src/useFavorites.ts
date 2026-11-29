@@ -5,15 +5,19 @@ import {
   saveFavorites,
   isFavorite,
   toggleFavorite,
+  FAVORITES_CHANGED,
   type FavoriteItem,
 } from "./favorites";
 
-// Keeps the active account's favorites in React state + localStorage.
+// Keeps every view of an account's favorites synchronized with localStorage.
 export function useFavorites(accountId: string | null) {
   const [favorites, setFavorites] = useState<FavoriteItem[]>(() => loadFavorites(accountId));
 
   useEffect(() => {
-    setFavorites(loadFavorites(accountId));
+    const refresh = (): void => setFavorites(loadFavorites(accountId));
+    refresh();
+    window.addEventListener(FAVORITES_CHANGED, refresh);
+    return () => window.removeEventListener(FAVORITES_CHANGED, refresh);
   }, [accountId]);
 
   const isFav = useCallback(
@@ -23,11 +27,9 @@ export function useFavorites(accountId: string | null) {
 
   const toggle = useCallback(
     (item: FavoriteItem) => {
-      setFavorites((cur) => {
-        const next = toggleFavorite(cur, item);
-        saveFavorites(accountId, next);
-        return next;
-      });
+      const next = toggleFavorite(loadFavorites(accountId), item);
+      saveFavorites(accountId, next);
+      setFavorites(next);
     },
     [accountId],
   );

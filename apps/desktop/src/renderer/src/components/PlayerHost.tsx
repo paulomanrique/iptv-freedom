@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { RecordingItem } from "@iptv/contracts";
+import { cn } from "@iptv/ui";
 import { usePlayerEngine, BUFFER_ORDER, type BufferPreset } from "../usePlayerEngine";
 import { formatBytes, formatDuration } from "../format";
+import { useFavorites } from "../useFavorites";
 
 export type PlayerMode = "full" | "mini";
 
@@ -35,6 +37,7 @@ export default function PlayerHost({
   const { t } = useTranslation();
   const engine = usePlayerEngine(item);
   const { videoRef, status, error, stats, notice, isLive, sessionId, buffer, auto } = engine;
+  const favorites = useFavorites(item?.account?.id ?? null);
 
   const [copied, setCopied] = useState(false);
   const [recordingId, setRecordingId] = useState<string | null>(null);
@@ -96,6 +99,44 @@ export default function PlayerHost({
 
   const iconBtn =
     "grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+  const canFavorite = isLive && !item.url && item.account?.id && item.id != null;
+  const favoriteActive = canFavorite && favorites.isFav("live", item.id);
+  const favoriteLabel = t(favoriteActive ? "previews.removeFav" : "previews.addFav");
+  const favoriteButton = canFavorite && (
+    <button
+      type="button"
+      title={favoriteLabel}
+      aria-label={favoriteLabel}
+      aria-pressed={Boolean(favoriteActive)}
+      onClick={() =>
+        favorites.toggle({
+          kind: "live",
+          type: "live",
+          id: item.id,
+          name: item.name || t("player.onAir"),
+          icon: item.icon ?? null,
+          ext: item.ext ?? null,
+        })
+      }
+      className={cn(
+        full
+          ? iconBtn
+          : "grid h-6 w-6 place-items-center rounded bg-black/70 text-white/90 hover:bg-black/90",
+        favoriteActive && "text-warning",
+      )}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        className={full ? "h-4 w-4" : "h-3 w-3"}
+        fill={favoriteActive ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="2"
+        aria-hidden="true"
+      >
+        <path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 21l1.1-6.5L2.6 9.8l6.5-.9z" />
+      </svg>
+    </button>
+  );
 
   return (
     <div
@@ -203,6 +244,7 @@ export default function PlayerHost({
               {item.name}
             </span>
             <span className="pointer-events-auto flex gap-1">
+              {!full && favoriteButton}
               <button
                 onClick={onExpand}
                 title={t("player.expand")}
@@ -262,6 +304,8 @@ export default function PlayerHost({
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold">{item.name}</div>
         </div>
+
+        {full && favoriteButton}
 
         {isLive && stats && (
           <span className="flex shrink-0 items-center gap-2 rounded-md bg-muted px-2.5 py-1 text-[11px] tabular-nums text-muted-foreground">
