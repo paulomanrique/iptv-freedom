@@ -280,7 +280,9 @@ export function sessionFailure(sessionId: string): LiveSessionFailure | null {
 // Drops the session (and upstream) once nothing is attached to it.
 function maybeCloseSession(session: Session): void {
   if (session.closed) return;
-  if (session.failure && !session.released) return;
+  // The renderer owns the session until live.close, even while its media
+  // engine is rebuilding. Socket detachment alone must not abort the provider.
+  if (!session.released) return;
   if (session.players.size > 0) return;
   if (session.recordingId) return; // keep the upstream alive for the recording
   session.closed = true;

@@ -171,7 +171,8 @@
       "aborted": "A reprodução foi interrompida.",
       "decode": "Não foi possível decodificar o vídeo. O canal pode estar corrompido ou usar um codec incompatível.",
       "unsupported": "O formato ou codec do vídeo não é compatível."
-    }
+    },
+    "reconnecting": "Conexão interrompida. Reconectando automaticamente…"
   },
   "previews": {
     "watch": "Assistir",

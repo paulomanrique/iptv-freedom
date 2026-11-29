@@ -120,6 +120,17 @@ export default function PlayerHost({
           </div>
         )}
 
+        {status === "reconnecting" && (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-x-0 top-3 flex justify-center"
+          >
+            <span className="rounded-full bg-black/75 px-3 py-1.5 text-xs text-white">
+              {t("player.reconnecting")}
+            </span>
+          </div>
+        )}
+
         {status === "error" && (
           <div className="absolute inset-0 grid place-items-center bg-black/60 px-6 text-center">
             <div>

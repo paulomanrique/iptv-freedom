@@ -70,12 +70,19 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
   const sessionIdRef = useRef<string | null>(null);
   const sourceFailed = useRef(false);
 
+  const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recoveryCount = useRef(0);
+  const recoveryScope = useRef<"player" | "source">("player");
+  const closingSession = useRef<Promise<unknown>>(Promise.resolve());
   const [attempt, setAttempt] = useState(0);
+  const [playerAttempt, setPlayerAttempt] = useState(0);
   const [stats, setStats] = useState<PlayerStats | null>(null);
-  const [status, setStatus] = useState("loading"); // loading | playing | error
+  const [status, setStatus] = useState("loading"); // loading | playing | reconnecting | error
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [playUrl, setPlayUrl] = useState<string | null>(null);
+  const [source, setSource] = useState<{ item: typeof item; attempt: number; url: string } | null>(
+    null,
+  );
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [auto, setAuto] = useState(() => localStorage.getItem(AUTO_KEY) !== "false");
   const [buffer, setBuffer] = useState<BufferPreset>(() => {
@@ -104,7 +111,60 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
     [item],
   );
 
-  const retry = (): void => setAttempt((previous) => previous + 1);
+  const clearRecovery = useCallback((): void => {
+    if (recoveryTimer.current !== null) clearTimeout(recoveryTimer.current);
+    recoveryTimer.current = null;
+  }, []);
+
+  const reportError = useCallback(
+    (message: string, recoverable = true, scope: "player" | "source" = "source"): void => {
+      setError(message);
+      if (!isLive || !recoverable) {
+        clearRecovery();
+        setStatus("error");
+        return;
+      }
+      // The session poll may identify the upstream cause after a local media error.
+      if (recoveryTimer.current !== null) {
+        if (scope === "source") recoveryScope.current = "source";
+        return;
+      }
+      if (recoveryCount.current >= 5) {
+        setStatus("error");
+        return;
+      }
+      const delay = Math.min(1500 * 2 ** recoveryCount.current, 15000);
+      recoveryCount.current++;
+      recoveryScope.current = scope;
+      setStatus("reconnecting");
+      recoveryTimer.current = setTimeout(() => {
+        recoveryTimer.current = null;
+        if (recoveryScope.current === "source") setAttempt((previous) => previous + 1);
+        else setPlayerAttempt((previous) => previous + 1);
+      }, delay);
+    },
+    [isLive, clearRecovery],
+  );
+
+  useEffect(() => {
+    recoveryCount.current = 0;
+    return clearRecovery;
+  }, [item, clearRecovery]);
+
+  // Only stable playback replenishes the retry budget, not a brief playing event.
+  useEffect(() => {
+    if (status !== "playing") return;
+    const timer = setTimeout(() => {
+      recoveryCount.current = 0;
+    }, 30000);
+    return () => clearTimeout(timer);
+  }, [status, item]);
+
+  const retry = (): void => {
+    clearRecovery();
+    recoveryCount.current = 0;
+    setAttempt((previous) => previous + 1);
+  };
 
   // Manual buffer selection (turns off automatic mode)
   const pickBuffer = (key: BufferPreset): void => {
@@ -132,24 +192,26 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
     if (!item) return;
     let cancelled = false;
     sourceFailed.current = false;
-    setPlayUrl(null);
+    setSource(null);
     setStatus("loading");
     setError(null);
 
     async function acquire() {
       try {
+        await closingSession.current;
+        if (cancelled) return;
         if (item!.url) {
           // Already-resolved source (e.g. replaying a local recording).
-          if (!cancelled) setPlayUrl(item!.url);
+          if (!cancelled) setSource({ item, attempt, url: item!.url });
         } else if (isLive) {
           const s = await window.api.live.open(item!.account, item!.id);
           if (cancelled) {
-            window.api.live.close(s.sessionId);
+            await window.api.live.close(s.sessionId);
             return;
           }
           sessionIdRef.current = s.sessionId;
           setSessionId(s.sessionId);
-          setPlayUrl(s.url);
+          setSource({ item, attempt, url: s.url });
         } else {
           const url = await window.api.xtream.streamUrl(
             item!.account,
@@ -157,16 +219,15 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
             item!.id,
             item!.ext,
           );
-          if (!cancelled) setPlayUrl(url);
+          if (!cancelled) setSource({ item, attempt, url });
         }
       } catch (e: unknown) {
         if (!cancelled) {
-          setError(`Source: ${describeError(e)}`);
-          setStatus("error");
+          reportError(`Source: ${describeError(e)}`);
         }
       }
     }
-    acquire();
+    const acquired = acquire();
 
     return () => {
       cancelled = true;
@@ -175,9 +236,11 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
       setSessionId(null);
       // Closing detaches this player; an in-progress recording keeps the
       // upstream alive in the main process and continues in the background.
-      if (sid) window.api.live.close(sid);
+      closingSession.current = acquired
+        .then(() => (sid ? window.api.live.close(sid) : undefined))
+        .catch(() => {});
     };
-  }, [item, attempt, isLive, describeError]);
+  }, [item, attempt, isLive, describeError, reportError]);
 
   // Polling preserves errors that happen before the renderer receives the
   // session ID, unlike a one-shot IPC event during live.open().
@@ -190,17 +253,19 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
       pending = true;
       try {
         const failure = await window.api.live.failure(sessionId);
-        if (!cancelled && failure) {
+        if (!cancelled && sessionIdRef.current === sessionId && failure && !sourceFailed.current) {
           sourceFailed.current = true;
-          setError(
+          const http = Number(/HTTP (\d+)/.exec(failure.detail || "")?.[1]);
+          const recoverable =
+            failure.code !== "http" || http >= 500 || http === 408 || http === 429;
+          reportError(
             `${t(`player.failures.${failure.code}`)}${failure.detail ? ` (${failure.detail})` : ""}`,
+            recoverable,
           );
-          setStatus("error");
         }
       } catch (e) {
         if (!cancelled) {
-          setError(`Diagnostics: ${describeError(e)}`);
-          setStatus("error");
+          reportError(`Diagnostics: ${describeError(e)}`);
         }
       } finally {
         pending = false;
@@ -212,13 +277,14 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [sessionId, t, describeError]);
+  }, [sessionId, t, describeError, reportError]);
 
   // Build the player from the resolved URL. Rebuilds on buffer change WITHOUT
   // touching the live session, so changing the buffer never opens a 2nd
   // connection (important while recording).
   useEffect(() => {
-    if (!item || !playUrl) return;
+    if (!item || !source || source.item !== item || source.attempt !== attempt) return;
+    const playUrl = source.url;
     let mpegtsPlayer: ReturnType<typeof mpegts.createPlayer> | null = null;
     let cancelled = false;
     rebufferTimes.current = [];
@@ -227,12 +293,11 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
 
     let failed = false;
     let watchdog: ReturnType<typeof setTimeout>;
-    const fail = (message: string): void => {
+    const fail = (message: string, recoverable = true): void => {
       if (cancelled || failed) return;
       failed = true;
       clearTimeout(watchdog);
-      setError(message);
-      setStatus("error");
+      reportError(message, recoverable, "player");
     };
     const armWatchdog = (): void => {
       clearTimeout(watchdog);
@@ -241,6 +306,7 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
     const onPlaying = (): void => {
       if (failed || cancelled || sourceFailed.current) return;
       clearTimeout(watchdog);
+      clearRecovery();
       setStatus("playing");
     };
     const onWaiting = (): void => {
@@ -256,6 +322,7 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
         ["", "aborted", "network", "decode", "unsupported"][mediaError.code] || "network";
       fail(
         `MediaError ${mediaError.code}: ${t(`player.failures.${reason}`)}${mediaError.message ? ` (${describeError(mediaError.message)})` : ""}`,
+        mediaError.code !== 4,
       );
     };
     const onEnded = (): void => {
@@ -275,7 +342,10 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
     const play = (): void => {
       video.play().catch((e: unknown) => {
         if (e instanceof DOMException && e.name === "AbortError") return;
-        fail(`Playback: ${describeError(e)}`);
+        fail(
+          `Playback: ${describeError(e)}`,
+          !(e instanceof DOMException && e.name === "NotAllowedError"),
+        );
       });
     };
     try {
@@ -283,13 +353,20 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
         const cfg = BUFFER_PRESETS[buffer] || BUFFER_PRESETS.balanced;
         mpegtsPlayer = mpegts.createPlayer(
           { type: "mpegts", isLive: true, url: playUrl },
-          { lazyLoad: false, ...cfg },
+          {
+            lazyLoad: false,
+            // Timestamp discontinuities in live feeds can make mpegts.js build
+            // unbounded silence arrays and overflow push.apply's argument stack.
+            fixAudioTimestampGap: false,
+            ...cfg,
+          },
         );
         mpegtsPlayer.attachMediaElement(video);
         mpegtsPlayer.on(mpegts.Events.ERROR, (type, detail, info) => {
           const extra = [info?.code, info?.msg].filter(Boolean).join(" · ");
           fail(
             `mpegts: ${describeError(type)} / ${describeError(detail)}${extra ? ` (${describeError(extra)})` : ""}`,
+            ![401, 403, 404, 407].includes(Number(info?.code)),
           );
         });
         mpegtsPlayer.on(mpegts.Events.STATISTICS_INFO, (info) => {
@@ -333,7 +410,18 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
         }
       }
     };
-  }, [item, playUrl, buffer, isLive, t, describeError, attempt]);
+  }, [
+    item,
+    source,
+    buffer,
+    isLive,
+    t,
+    describeError,
+    attempt,
+    playerAttempt,
+    reportError,
+    clearRecovery,
+  ]);
 
   // Live statistics (download speed + buffer ahead)
   useEffect(() => {
@@ -367,6 +455,7 @@ export function usePlayerEngine(item: PlayerItem | Record<string, any> | null) {
     const v = videoRef.current;
     if (!v) return;
     const onWaiting = () => {
+      if (recoveryTimer.current !== null || sourceFailed.current) return;
       if (Date.now() - loadStamp.current < 3000) return; // ignore the initial buffering
       const now = Date.now();
       rebufferTimes.current = rebufferTimes.current.filter((ts) => now - ts < AUTO_WINDOW_MS);

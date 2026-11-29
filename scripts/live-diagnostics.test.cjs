@@ -171,3 +171,23 @@ void test("intentional close reports no error and retry starts a fresh session",
   await player.text();
   assert.equal(api.sessionFailure(second.sessionId), null);
 });
+
+void test("rebuilding the player preserves its owned session and single provider connection", async (t) => {
+  let connections = 0;
+  const { api, open } = await fixture(t, (_req, res) => {
+    connections++;
+    const timer = setInterval(() => res.write("stream bytes"), 5);
+    res.on("close", () => clearInterval(timer));
+  });
+  const session = await open();
+  const first = await fetch(session.url);
+  await first.body.cancel();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const rebuilt = await fetch(session.url);
+  assert.equal(rebuilt.status, 200);
+  assert.equal(connections, 1);
+  assert.equal(api.sessionFailure(session.sessionId), null);
+  await rebuilt.body.cancel();
+  api.closeSession(session.sessionId);
+  assert.equal((await fetch(session.url)).status, 404);
+});

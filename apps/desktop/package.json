@@ -36,6 +36,7 @@
     "electron": "^42.3.0",
     "electron-builder": "^25.1.8",
     "electron-vite": "^5.0.0",
+    "react-test-renderer": "19.2.8",
     "tailwindcss": "^4.1.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"

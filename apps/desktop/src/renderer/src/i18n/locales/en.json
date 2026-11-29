@@ -171,7 +171,8 @@
       "aborted": "Playback was interrupted.",
       "decode": "The video could not be decoded. The stream may be damaged or use an unsupported codec.",
       "unsupported": "The stream format or codec is not supported."
-    }
+    },
+    "reconnecting": "Connection interrupted. Reconnecting automatically…"
   },
   "previews": {
     "watch": "Watch",
