@@ -101,6 +101,13 @@ export default function App() {
     if (mode !== "nowplaying") prevModeRef.current = mode;
   }, [mode]);
   const minimizePlayer = useCallback(() => navigate(prevModeRef.current || "live"), [navigate]);
+  const closePlayer = useCallback(() => {
+    setPlayer(null);
+    if (mode === "nowplaying") navigate(prevModeRef.current || "live");
+  }, [mode, navigate]);
+  // Keep the source view and its category, selection and scroll position alive
+  // while the player occupies the content area.
+  const contentMode = mode === "nowplaying" ? prevModeRef.current : mode;
 
   const submitSearch = useCallback(
     (e?: React.FormEvent) => {
@@ -322,104 +329,106 @@ export default function App() {
           playingName={(player?.name as string) || null}
         />
 
-        {mode === "favorites" &&
-          (activeAccount ? (
-            <FavoritesView
-              key={activeAccount.id}
+        <div className={mode === "nowplaying" ? "hidden" : "contents"}>
+          {contentMode === "favorites" &&
+            (activeAccount ? (
+              <FavoritesView
+                key={activeAccount.id}
+                account={activeAccount}
+                favorites={fav.favorites}
+                onPlay={handlePlay}
+                onDownload={handleDownload}
+                fav={fav}
+              />
+            ) : (
+              <section className="grid flex-1 place-items-center text-xs text-muted-foreground">
+                <Trans
+                  i18nKey="app.addActivateAccount"
+                  components={{
+                    a: (
+                      <button
+                        className="mx-1 text-primary underline"
+                        onClick={() => navigate("accounts")}
+                      />
+                    ),
+                  }}
+                />
+              </section>
+            ))}
+
+          {contentMode === "accounts" && (
+            <AccountsView
+              accounts={accounts}
+              activeId={activeId}
+              selectedId={selectedAccountId}
+              onSelect={setSelectedAccountId}
+              onAdd={() => setAccountModal({ account: null })}
+              onEdit={(account: Account) => setAccountModal({ account })}
+              onRemove={onRemoveAccount}
+              onSetActive={setActive}
+            />
+          )}
+
+          {isLibrary(contentMode) &&
+            (activeAccount ? (
+              <LibraryView
+                key={activeAccount.id + contentMode}
+                account={activeAccount}
+                kind={KIND[contentMode as keyof typeof KIND]}
+                viewStyle={viewStyle}
+                onPlay={handlePlay}
+                onDownload={handleDownload}
+                fav={fav}
+              />
+            ) : (
+              <section className="grid flex-1 place-items-center text-xs text-muted-foreground">
+                <Trans
+                  i18nKey="app.addActivateAccount"
+                  components={{
+                    a: (
+                      <button
+                        className="mx-1 text-primary underline"
+                        onClick={() => navigate("accounts")}
+                      />
+                    ),
+                  }}
+                />
+              </section>
+            ))}
+
+          {contentMode === "search" && activeAccount && (
+            <SearchView
+              key={activeAccount.id + ":" + searchQuery}
               account={activeAccount}
-              favorites={fav.favorites}
+              query={searchQuery}
               onPlay={handlePlay}
               onDownload={handleDownload}
               fav={fav}
             />
-          ) : (
-            <section className="grid flex-1 place-items-center text-xs text-muted-foreground">
-              <Trans
-                i18nKey="app.addActivateAccount"
-                components={{
-                  a: (
-                    <button
-                      className="mx-1 text-primary underline"
-                      onClick={() => navigate("accounts")}
-                    />
-                  ),
-                }}
-              />
-            </section>
-          ))}
+          )}
 
-        {mode === "accounts" && (
-          <AccountsView
-            accounts={accounts}
-            activeId={activeId}
-            selectedId={selectedAccountId}
-            onSelect={setSelectedAccountId}
-            onAdd={() => setAccountModal({ account: null })}
-            onEdit={(account: Account) => setAccountModal({ account })}
-            onRemove={onRemoveAccount}
-            onSetActive={setActive}
-          />
-        )}
-
-        {isLibrary(mode) &&
-          (activeAccount ? (
-            <LibraryView
-              key={activeAccount.id + mode}
-              account={activeAccount}
-              kind={KIND[mode as keyof typeof KIND]}
-              viewStyle={viewStyle}
-              onPlay={handlePlay}
-              onDownload={handleDownload}
-              fav={fav}
+          {contentMode === "downloads" && (
+            <DownloadsView
+              downloads={dl.items}
+              onPause={dl.pause}
+              onResume={dl.resume}
+              onCancel={dl.cancel}
+              onOpen={dl.openFolder}
+              onClearCompleted={dl.clearCompleted}
             />
-          ) : (
-            <section className="grid flex-1 place-items-center text-xs text-muted-foreground">
-              <Trans
-                i18nKey="app.addActivateAccount"
-                components={{
-                  a: (
-                    <button
-                      className="mx-1 text-primary underline"
-                      onClick={() => navigate("accounts")}
-                    />
-                  ),
-                }}
-              />
-            </section>
-          ))}
+          )}
 
-        {mode === "search" && activeAccount && (
-          <SearchView
-            key={activeAccount.id + ":" + searchQuery}
-            account={activeAccount}
-            query={searchQuery}
-            onPlay={handlePlay}
-            onDownload={handleDownload}
-            fav={fav}
-          />
-        )}
-
-        {mode === "downloads" && (
-          <DownloadsView
-            downloads={dl.items}
-            onPause={dl.pause}
-            onResume={dl.resume}
-            onCancel={dl.cancel}
-            onOpen={dl.openFolder}
-            onClearCompleted={dl.clearCompleted}
-          />
-        )}
-
-        {mode === "recordings" && (
-          <RecordingsView
-            recordings={rec.items}
-            onStop={rec.stop}
-            onOpen={rec.openFolder}
-            onRemove={rec.remove}
-            onClearStopped={rec.clearStopped}
-            onPlay={handlePlayRecording}
-          />
-        )}
+          {contentMode === "recordings" && (
+            <RecordingsView
+              recordings={rec.items}
+              onStop={rec.stop}
+              onOpen={rec.openFolder}
+              onRemove={rec.remove}
+              onClearStopped={rec.clearStopped}
+              onPlay={handlePlayRecording}
+            />
+          )}
+        </div>
 
         {mode === "nowplaying" && !player && (
           <section className="grid flex-1 place-items-center text-xs text-muted-foreground">
@@ -434,7 +443,7 @@ export default function App() {
           mode={mode === "nowplaying" ? "full" : "mini"}
           recordings={rec.items}
           notify={showToast}
-          onClose={() => setPlayer(null)}
+          onClose={closePlayer}
           onExpand={() => navigate("nowplaying")}
           onMinimize={minimizePlayer}
         />

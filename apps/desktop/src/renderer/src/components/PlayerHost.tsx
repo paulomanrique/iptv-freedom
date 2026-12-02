@@ -120,7 +120,7 @@ export default function PlayerHost({
       }
       className={cn(
         full
-          ? iconBtn
+          ? "flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           : "grid h-6 w-6 place-items-center rounded bg-black/70 text-white/90 hover:bg-black/90",
         favoriteActive && "text-warning",
       )}
@@ -135,6 +135,7 @@ export default function PlayerHost({
       >
         <path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 21l1.1-6.5L2.6 9.8l6.5-.9z" />
       </svg>
+      {full && <span>{favoriteLabel}</span>}
     </button>
   );
 
